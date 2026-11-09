@@ -93,6 +93,10 @@ DSH 0.2.x exposes a plugin's config as its settings section; the legacy
 "Settings -> General -> Default terminal" row from the pre-0.2 client half is not
 shipped in this release.
 
+`defaultShell` is read live: the next tool call already runs in the new backend,
+and the model-facing description is re-rendered from the setting on the next
+prompt assembly, so no restart is needed for either.
+
 ## The `shell` tool
 
 Each call spawns a fresh shell; no state (cwd, variables, aliases) survives
@@ -117,6 +121,22 @@ ls /mnt/c/Users
 Parameters: `command`, `description`, optional `distro` (WSL), `workdir`,
 `timeoutMs`, `run_in_background`, and the sandbox escalation pair
 `sandbox_permissions` + `justification`.
+
+### `workdir` per backend
+
+A Windows path is used as is on every backend (WSL translates it to `/mnt/...`).
+A POSIX path is backend-specific, because the child process is a Windows process
+in all three cases:
+
+| Backend | POSIX `workdir` | Behaviour |
+|---|---|---|
+| `wsl` | `/tmp`, `/home/me/project` | passed as `wsl --cd <dir>`; the child starts in the session cwd and enters that directory |
+| `gitbash` | `/d/work` | translated to `D:\work`; a path without a drive letter (such as `/usr/bin`) is rejected with the reason |
+| `powershell` | any | rejected with the reason: it cannot enter a POSIX path |
+
+Before this, a POSIX `workdir` reached Node as the child cwd, which Windows
+rejects — the whole call failed with `spawn C:\Windows\System32\wsl.exe ENOENT`,
+naming the executable instead of the directory that was actually wrong.
 
 ### Heredocs and multiline scripts
 
@@ -174,9 +194,18 @@ the remote cwd, exported variables, and shell state persist between commands.
 - stdout and stderr are collected separately; stderr is rendered after a
   `[stderr]` marker.
 - A non-zero exit status renders `[exit code: N]`; a signal renders
-  `[killed by signal: N]`; a timeout renders `[timed out after Nms]`.
+  `[killed by signal: N]`; a timeout renders `[timed out after Nms]`. Codes are
+  reported as signed 32-bit integers, so `wsl.exe`'s `-1` reads `[exit code: -1]`
+  instead of `4294967295`.
+- `wsl.exe`'s own diagnostics are UTF-8: the plugin sets `WSL_UTF8=1` for the wsl
+  backend, so a proxy warning or a `Wsl/Service/WSL_E_*` failure arrives as a
+  readable sentence instead of UTF-16LE mojibake. The variable is a Windows-side
+  `wsl.exe` switch and is not forwarded into the Linux environment.
 - Large streams keep a bounded in-memory tail and spill the complete stream to a
   file whose path is reported in the result.
+- A spawn failure caused by a directory the child could not enter is reported as
+  `invalid workdir: <path> does not exist; …` rather than the bare
+  `spawn <exe> ENOENT`.
 
 ## Sandbox
 
@@ -202,10 +231,12 @@ the remote cwd, exported variables, and shell state persist between commands.
 - `-EncodedCommand` is UTF-16LE base64, so the encoded payload has its own
   Windows command-line budget (practically ~12K characters of script). Split very
   large scripts into a file and run the file instead.
-- Windows PowerShell 5.1 serializes its own cmdlet error records on stderr as
-  CLIXML when `-EncodedCommand` is used. Native program stderr is unaffected, exit
-  codes are unchanged, and PowerShell 7 does not exhibit this behavior. Use `pwsh`
-  when plain-text PowerShell errors matter.
+- PowerShell serializes its own error records on stderr as a CLIXML blob when
+  `-EncodedCommand` runs with a redirected stderr. It is not tied to 5.1:
+  PowerShell 7.6.9 shows the same behaviour for a cmdlet that throws. Native
+  program stderr is unaffected and exit codes are unchanged. The plugin prefixes
+  the script with `$ProgressPreference = 'SilentlyContinue'`, which keeps the
+  first-use progress noise out of that channel.
 - The encoded route keeps `-NoLogo -NoProfile -NonInteractive`; `-l` is preserved
   for bash, so PATH and login environment match the previous behavior.
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-winshell",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "DSH plugin (Windows): one shell tool across PowerShell, Git Bash and WSL, plus persistent terminal sessions.",
   "author": "IGrock88",
   "license": "MIT",

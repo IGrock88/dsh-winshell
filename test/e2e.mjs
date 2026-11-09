@@ -135,8 +135,18 @@ const expectForegroundOk = (result, label) => {
   assert.strictEqual(result.exitCode, 0, `${label} exited 0 (stderr: ${JSON.stringify(result.stderr.text)})`);
 };
 
-// The heredoc body is the reported shape: quotes, `$`, backslashes, braces and
-// a CSS media query, with the delimiter quoted so nothing expands.
+// wsl.exe prints warnings about its own host environment on stderr - notably the
+// localhost-proxy notice on a machine whose HTTP(S)_PROXY points at localhost,
+// which WSL2/NAT cannot honor. Those lines do not come from the shell under
+// test, so the byte-exactness assertions ignore exactly them and nothing else:
+// a single unexpected stderr line still fails the check.
+const withoutWslHostNotices = (text) => text
+  .split(/\r?\n/)
+  .filter((line) => !(line.startsWith("wsl:") && /proxy|прокси/i.test(line)))
+  .join("\n")
+  .trim();
+
+
 const heredocBody = [
   'double: "x"',
   "single: 'y'",
@@ -154,7 +164,7 @@ assert.ok(heredocBody.length > 80, "the heredoc body is not trivial");
   const command = `cat > ${file} <<'EOF'\n${heredocBody}EOF\nwc -c < ${file}\ncat ${file}`;
   const result = await foreground("wsl", command);
   expectForegroundOk(result, "wsl heredoc");
-  assert.strictEqual(result.stderr.text, "", "no bash warning about a lost heredoc terminator");
+  assert.strictEqual(withoutWslHostNotices(result.stderr.text), "", "no bash warning about a lost heredoc terminator");
   assert.strictEqual(result.stdout.text, `${Buffer.byteLength(heredocBody)}\n${heredocBody}`, "wsl wrote and read the file byte-for-byte");
 
   // A second, independent command proves the file persisted with those bytes.
@@ -169,7 +179,7 @@ assert.ok(heredocBody.length > 80, "the heredoc body is not trivial");
   const command = `cat > ${file} <<'EOF'\n${heredocBody}EOF\necho "WROTE $(wc -c < ${file} | tr -d ' ')"\ncat ${file}`;
   const job = await background("wsl", command);
   assert.strictEqual(job.outcome.detail, "exit code: 0");
-  assert.strictEqual(job.stderr, "", "the background job produced no stderr");
+  assert.strictEqual(withoutWslHostNotices(job.stderr), "", "the background job produced no stderr");
   assert.ok(job.stdout.includes(`WROTE ${Buffer.byteLength(heredocBody)}`), "the background command completed its heredoc: " + JSON.stringify(job.stdout.slice(0, 200)));
   assert.ok(job.stdout.endsWith(heredocBody), "the job's output source carries the exact file body");
   assert.ok(job.legacy.includes(`WROTE ${Buffer.byteLength(heredocBody)}`), "the legacy readOutput hook carries the same result");

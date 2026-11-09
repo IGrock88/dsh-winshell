@@ -1,5 +1,49 @@
 # Changelog
 
+## 1.0.5 (2026-11-09)
+
+### Fixed
+
+- The `shell` tool description now follows the `defaultShell` setting. It was
+  rendered once at registration, so after a settings change — or when the config
+  arrived after the plugin mounted — the model kept reading the previous backend
+  ("… is powershell") while commands already ran in the new one, and wrote the
+  wrong syntax. The declaration now exposes `description` as a getter, which the
+  Tools service reads on every prompt assembly. The `system-prompt/assemble`
+  rewrite is kept, guarded, only for older DSH builds whose waterfall still
+  carried tool declarations (`PromptPresentation` in DSH 0.2.x has no `tools`
+  field, so that path was dead code there).
+- `wsl.exe` diagnostics are readable. wsl.exe writes its own warnings and
+  `Wsl/Service/WSL_E_*` failures as UTF-16LE; the UTF-8 pipe turned them into
+  mojibake, so an unknown `distro` produced a wall of garbage and a machine with a
+  localhost proxy polluted every WSL result. The wsl backend now sets
+  `WSL_UTF8=1`, a Windows-side `wsl.exe` switch that is not forwarded into the
+  Linux environment.
+- A POSIX `workdir` no longer kills the call. Windows cannot chdir into `/tmp`, so
+  Node failed the spawn with `spawn C:\Windows\System32\wsl.exe ENOENT`, which
+  reads as "wsl is not installed". The wsl backend now passes the directory as
+  `wsl --cd <dir>`; Git Bash receives the drive-letter translation (`/d/work` →
+  `D:\work`); a POSIX path on the PowerShell backend is rejected with the reason.
+- Exit codes are reported as signed 32-bit integers: `wsl.exe` reports `-1` as
+  `4294967295`, which the model had to interpret as a magic number.
+- A spawn failure caused by a directory that does not exist now reports
+  `invalid workdir: <path> does not exist; …` instead of the bare
+  `spawn <exe> ENOENT`.
+
+### Tests
+
+- Unit coverage for `WSL_UTF8`, the `--cd` argv shape, the per-backend workdir
+  plan and exit-code normalization.
+- The e2e heredoc assertions ignore `wsl.exe`'s own host-environment warnings (the
+  localhost-proxy notice) instead of failing on them; a real bash warning still
+  fails the check.
+
+### Docs
+
+- Documented `workdir` semantics per backend.
+- Corrected the CLIXML note: PowerShell 7.6.9 also serializes its own error
+  records on stderr under `-EncodedCommand`, so the caveat is not 5.1-only.
+
 ## 1.0.4 (2026-11-05)
 
 ### Fixed

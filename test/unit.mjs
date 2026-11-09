@@ -1,7 +1,7 @@
 
 import { buildArgv, buildEnv, buildStdin, candidateGitBashPaths, candidatePwshPaths, encodePowerShellCommand, internals } from "../lib/index.js";
 import { buildPtyEnv, terminalTool, validateSshHost, resolveSshShell, settleOptions, SETTLE_POLL_MS, LOCAL_QUIET_MS, REMOTE_QUIET_MS, LOCAL_SETTLE_TIMEOUT_MS, REMOTE_SETTLE_TIMEOUT_MS, AWAIT_OUTPUT_MS, REMOTE_AWAIT_OUTPUT_MS, REMOTE_TERM } from "../lib/terminal.js";
-const { renderResult, resolveAllPaths, validateArgs, toolDescription, SHELL_DESCRIPTIONS, spawnSpec, stdinDisposition } = internals;
+const { renderResult, resolveAllPaths, validateArgs, toolDescription, SHELL_DESCRIPTIONS, spawnSpec, stdinDisposition, planWorkdir, translatePosixToWindows, normalizeExitCode, isPosixPath } = internals;
 import assert from "node:assert";
 
 const paths = { pwsh: "C:\\pwsh.exe", gitbash: "C:\\Git\\bin\\bash.exe", wsl: "C:\\Windows\\System32\\wsl.exe" };
@@ -192,5 +192,47 @@ assert.ok(toolParams.action.enum.includes("ssh"), "the ssh action is advertised"
 assert.ok(toolParams.sshHost !== undefined, "sshHost is a declared parameter");
 assert.ok(toolSchema.description.includes("action \"ssh\""), "the description names the ssh action");
 assert.ok(toolSchema.description.includes("waiting: true"), "the description explains the waiting flag");
+
+// ---- wsl diagnostics, POSIX workdirs, signed exit codes ---------------------
+
+// wsl.exe writes its own warnings and WSL_E_* failures as UTF-16LE, which the
+// UTF-8 pipe turns into mojibake. WSL_UTF8=1 makes wsl.exe emit UTF-8; it is a
+// wsl.exe switch, so it must not be forwarded into the Linux environment.
+assert.strictEqual(buildEnv("wsl", undefined).WSL_UTF8, "1");
+assert.strictEqual(buildEnv("gitbash", undefined).WSL_UTF8, undefined, "only the wsl backend sets it");
+assert.ok(!String(buildEnv("wsl", { DSH_X: "1" }).WSLENV).includes("WSL_UTF8"), "WSL_UTF8 stays on the Windows side");
+assert.strictEqual(buildEnv("wsl", { WSL_UTF8: "0" }).WSL_UTF8, "0", "an explicit value is not overwritten");
+
+// A POSIX workdir cannot be the Windows child cwd (Node answers
+// `spawn wsl.exe ENOENT`, blaming the executable); it travels as `wsl --cd`.
+assert.deepStrictEqual(
+  buildArgv("wsl", "pwd", paths, "Ubuntu", "/tmp"),
+  ["C:\\Windows\\System32\\wsl.exe", "-d", "Ubuntu", "--cd", "/tmp", "-e", "bash", "-ls"],
+  "a POSIX workdir reaches the wsl child as --cd, after -d and before -e"
+);
+assert.deepStrictEqual(
+  buildArgv("wsl", "pwd", paths, undefined, undefined),
+  ["C:\\Windows\\System32\\wsl.exe", "-e", "bash", "-ls"],
+  "no --cd without a POSIX workdir"
+);
+assert.deepStrictEqual(
+  planWorkdir("wsl", "/tmp", "D:/WorkSpace"),
+  { cwd: "D:/WorkSpace", wslWorkdir: "/tmp" },
+  "the child starts in a Windows cwd and enters /tmp via --cd"
+);
+assert.deepStrictEqual(planWorkdir("wsl", "D:/WorkSpace/x", "D:/WorkSpace"), { cwd: "D:/WorkSpace/x" }, "a Windows workdir stays the child cwd");
+assert.deepStrictEqual(planWorkdir("wsl", undefined, "D:/WorkSpace"), { cwd: "D:/WorkSpace" }, "no workdir keeps the session cwd");
+assert.deepStrictEqual(planWorkdir("gitbash", "/d/WorkSpace", "D:/WorkSpace"), { cwd: "D:\\WorkSpace" }, "Git Bash gets the drive-letter form");
+assert.throws(() => planWorkdir("powershell", "/tmp", "D:/WorkSpace"), /invalid workdir/, "PowerShell cannot enter a POSIX path");
+assert.throws(() => planWorkdir("gitbash", "/usr/bin", "D:/WorkSpace"), /invalid workdir/, "no drive segment to translate");
+assert.strictEqual(translatePosixToWindows("/c"), "C:\\");
+assert.strictEqual(translatePosixToWindows("/mnt/c"), undefined, "only drive paths translate");
+assert.ok(isPosixPath("/tmp") && !isPosixPath("C:\\tmp") && !isPosixPath("tmp") && !isPosixPath(undefined));
+
+// wsl.exe reports -1 as an unsigned 32-bit code; the model must not read 4294967295.
+assert.strictEqual(normalizeExitCode(4294967295), -1);
+assert.strictEqual(normalizeExitCode(0), 0);
+assert.strictEqual(normalizeExitCode(7), 7);
+assert.strictEqual(normalizeExitCode(null), null);
 
 console.log("ALL UNIT TESTS PASSED");
