@@ -208,4 +208,14 @@ assert.ok(!psAssembly.tools[0].description.includes("bash -ls"), "stale gitbash 
 // Registration-time description already matches the initial setting.
 assert.ok(registered.description.includes("is powershell"), "registration-time description matches initial default");
 
+// The declaration itself follows the setting. DSH 0.2.x projects every tool
+// schema from the definition at assembly time and its PromptPresentation has no
+// `tools` array, so this getter - not the waterfall above - is what keeps the
+// model-facing text in step after the user changes the backend.
+userDefaultShell = "wsl";
+assert.ok(registered.description.includes("is wsl"), "the declaration re-renders from the live setting: " + registered.description.slice(0, 90));
+assert.ok(registered.description.includes("wsl [-d <distro>] -e bash -ls"), "the lead sentence follows the setting too");
+userDefaultShell = "gitbash";
+assert.ok(registered.description.includes("is gitbash"), "switching back follows as well");
+
 console.log("APPLY/EXECUTE MOCK TESTS PASSED");

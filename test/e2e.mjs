@@ -294,5 +294,50 @@ for (const shell of ["wsl", "gitbash"]) {
   assert.strictEqual(hash, sha256(bigBody), "the large payload's bytes are exact (sha256)");
 }
 
-console.log("E2E TESTS PASSED (real spawns: wsl + gitbash heredocs, background, PowerShell, 80KB stdin script)");
+// ---- 8. POSIX workdir: the wsl backend enters it with --cd -----------------
+//
+// A POSIX workdir used to become the Windows child cwd, so the whole call died
+// with `spawn C:\Windows\System32\wsl.exe ENOENT` - blaming the executable for a
+// directory Windows cannot enter. It now travels as `wsl --cd`.
+{
+  const result = await foreground("wsl", "pwd", { workdir: "/tmp" });
+  expectForegroundOk(result, "wsl POSIX workdir");
+  assert.strictEqual(result.stdout.text.trim(), "/tmp", "the child really entered the POSIX directory");
+  // The Windows cwd form still works unchanged.
+  const windows = await foreground("wsl", "pwd");
+  expectForegroundOk(windows, "wsl default workdir");
+  assert.ok(windows.stdout.text.trim().length > 0, "the default workdir still resolves");
+}
+
+// A POSIX workdir on the Windows-PowerShell backend cannot work; the error must
+// say why instead of the anonymous spawn ENOENT.
+{
+  let failure;
+  try {
+    await foreground("powershell", "Write-Output x", { workdir: "/tmp" });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure !== undefined, "the powershell backend refuses a POSIX workdir");
+  assert.ok(/invalid workdir/.test(failure.message), "the refusal names the workdir: " + failure.message);
+}
+
+// ---- 9. wsl.exe failures are readable and signed ---------------------------
+//
+// wsl.exe writes UTF-16LE, so an unknown distribution used to produce mojibake
+// and exit 4294967295. WSL_UTF8=1 makes the text UTF-8, and exit codes are
+// normalized to signed 32-bit.
+{
+  const result = await foreground("wsl", "echo x", { distro: "dsh-e2e-no-such-distro" });
+  assert.notStrictEqual(result.exitCode, 0, "a missing distribution is an error");
+  assert.strictEqual(result.exitCode, -1, `wsl.exe's -1 is reported signed, not as 4294967295: ${result.exitCode}`);
+  // wsl.exe routes this message to stdout when the streams are redirected, so
+  // the readability check has to cover both pipes.
+  const combined = `${result.stdout.text}${result.stderr.text}`;
+  assert.ok(combined.includes("WSL_E_DISTRO_NOT_FOUND"), "the failure code survives in the message: " + JSON.stringify(combined.slice(0, 140)));
+  assert.ok(!combined.includes("\u0000"), "no UTF-16 NUL bytes reach the model: " + JSON.stringify(combined.slice(0, 140)));
+  assert.ok(!/\uFFFD/.test(combined), "no replacement characters (mojibake) reach the model");
+}
+
+console.log("E2E TESTS PASSED (real spawns: wsl + gitbash heredocs, background, PowerShell, 80KB stdin script, POSIX workdir, wsl diagnostics)");
 process.exit(0);
