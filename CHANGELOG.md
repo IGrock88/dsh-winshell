@@ -44,6 +44,32 @@
 - Corrected the CLIXML note: PowerShell 7.6.9 also serializes its own error
   records on stderr under `-EncodedCommand`, so the caveat is not 5.1-only.
 
+## 1.0.6 (2026-12-19)
+
+### Fixed
+
+- Declared DSH 0.3 support: the `@deepseek-ai/dsh-*` peer ranges now end at
+  `<0.4.0` instead of `<0.3.0`, so DSH 0.3.0-rc.4 and the final 0.3.0 no longer
+  refuse the plugin at startup. Verified against `@deepseek-ai/dsh@0.3.0-rc.4`:
+  the bundle loads, registers `shell` and `terminal`, and the unit, apply,
+  buffer, terminal, settle and e2e suites pass.
+- The `terminal` tool could not press Enter. `send` documented "append `\n` or
+  `\r` to `input`", but a trailing control character does not survive the route
+  from the model to the tool argument: a session log recorded
+  `{"action":"send","input":"echo A1"}` for a call that sent `echo A1\r`, and a
+  bare Enter arrived as `""` and was rejected with "expected a non-empty string
+  for send". The only Enter that worked was `open`'s `command`, which the plugin
+  had always appended server-side.
+  `send` now takes `enter: true` and appends the CR itself, mirroring `command`.
+  With `enter: true` an empty `input` is a bare Enter, so a prompt default, a
+  `y/n` question, a pager or a REPL can finally be answered.
+- A `send` whose input did not end on CR or LF returned plain success, and its
+  reply read exactly like a command that ran and printed nothing — the text was
+  simply sitting on the shell's input line. Such a reply now sets
+  `unsubmitted: true`, and its trailer says "input did not end in CR or LF - if
+  the program still needs Enter, send enter: true with no input". It does not
+  suggest resending the text, which would type it twice.
+
 ## 1.0.4 (2026-11-05)
 
 ### Fixed

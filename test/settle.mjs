@@ -194,6 +194,65 @@ await assert.rejects(() => tool.execute({ action: "open", sshHost: "second_brain
 const noWsl = terminalTool({ shellEnv: { collect: () => ({}) }, get: () => undefined }, registry, { ...paths, wsl: undefined }, () => "powershell", () => "wsl");
 await assert.rejects(() => noWsl.execute({ action: "ssh", sshHost: "second_brain" }, exec), /need the wsl backend/);
 
+// ---- 3. send: the Enter comes from the host, byte for byte -------------------
+//
+// The model cannot deliver a trailing control character. A real call carried
+// `echo X\r` and arrived as `{"input":"echo X"}`, so the plugin reported success
+// while the line sat unsubmitted. `enter: true` appends the CR here instead, and
+// these assertions read the bytes actually written to the PTY: the failure this
+// guards against is silent, so a reply-shaped assertion would miss it.
+writes.length = 0;
+const typedNotSent = await tool.execute({ action: "send", sessionId: localOpened.sessionId, input: "echo X" }, exec);
+assert.deepStrictEqual(writes, ["echo X"], "a send without enter writes the input byte for byte");
+assert.strictEqual(typedNotSent.unsubmitted, true, "a send without a newline is reported as typed but not submitted");
+// The trailer states what is observable (no terminating CR/LF) and makes the
+// advice conditional: a program reading raw characters may have consumed the
+// input already, and an unconditional "press Enter" would land in its next
+// prompt.
+const typedText = tool.output.render({ action: "send" }, typedNotSent)[0].text;
+assert.ok(typedText.includes("did not end in CR or LF"), "the trailer states the observable fact: " + JSON.stringify(typedText));
+assert.ok(typedText.includes("send enter: true with no input"), "the trailer names a bare Enter instead of passing the text again: " + JSON.stringify(typedText));
+assert.ok(typedText.includes("if the program still needs Enter"), "the advice is conditional, not a claim about the program: " + JSON.stringify(typedText));
+assert.ok(!typedText.includes("resend"), "the trailer never tells the model to resend text it already wrote: " + JSON.stringify(typedText));
+
+writes.length = 0;
+const submitted = await tool.execute({ action: "send", sessionId: localOpened.sessionId, input: "echo Y", enter: true }, exec);
+assert.deepStrictEqual(writes, ["echo Y\r"], "enter: true appends exactly one CR");
+assert.strictEqual(submitted.unsubmitted, undefined, "a submitted send is not flagged");
+
+writes.length = 0;
+await tool.execute({ action: "send", sessionId: localOpened.sessionId, enter: true }, exec);
+assert.deepStrictEqual(writes, ["\r"], "enter: true with no input is a bare Enter");
+writes.length = 0;
+await tool.execute({ action: "send", sessionId: localOpened.sessionId, input: "", enter: true }, exec);
+assert.deepStrictEqual(writes, ["\r"], "enter: true with an empty input is a bare Enter");
+
+// Backwards compatibility: a caller that supplies its own CR keeps working, and a
+// stray second Enter is never appended (it would answer a prompt the first one
+// opened).
+writes.length = 0;
+const legacy = await tool.execute({ action: "send", sessionId: localOpened.sessionId, input: "echo Z\r" }, exec);
+assert.deepStrictEqual(writes, ["echo Z\r"], "a caller-supplied CR is written as-is");
+assert.strictEqual(legacy.unsubmitted, undefined, "input that ends on CR is already submitted");
+writes.length = 0;
+await tool.execute({ action: "send", sessionId: localOpened.sessionId, input: "echo W\r", enter: true }, exec);
+assert.deepStrictEqual(writes, ["echo W\r"], "enter: true never appends a second Enter");
+writes.length = 0;
+await tool.execute({ action: "send", sessionId: localOpened.sessionId, input: "echo V\n", enter: true }, exec);
+assert.deepStrictEqual(writes, ["echo V\n"], "a trailing newline is left alone");
+
+// A multi-line send whose LAST line is unterminated: the earlier lines may have
+// run already, so the flag stays honest, but the bytes are untouched.
+writes.length = 0;
+const multiline = await tool.execute({ action: "send", sessionId: localOpened.sessionId, input: "echo A\necho B" }, exec);
+assert.deepStrictEqual(writes, ["echo A\necho B"], "an internal LF is passed through unchanged");
+assert.strictEqual(multiline.unsubmitted, true, "a multi-line send whose last line is unterminated is flagged");
+
+// The flag is validated rather than guessed.
+await assert.rejects(() => tool.execute({ action: "send", sessionId: localOpened.sessionId }, exec), /pass enter: true/);
+await assert.rejects(() => tool.execute({ action: "read", sessionId: localOpened.sessionId, enter: true }, exec), /only the send action/);
+await assert.rejects(() => tool.execute({ action: "read", sessionId: localOpened.sessionId, enter: false }, exec), /only the send action/);
+
 await tool.execute({ action: "close", sessionId: sshOpened.sessionId }, exec).catch(() => {});
 await tool.execute({ action: "close", sessionId: localOpened.sessionId }, exec).catch(() => {});
 try { rmSync(workdir, { recursive: true, force: true }); } catch {}

@@ -218,9 +218,14 @@ Machine-specific facts that shaped the design:
   exactly why the model kept doing that: it is a valid pattern for a single
   command and loses cwd/variables for anything longer. Only the session tool keeps
   state, and only the session tool can answer an interactive prompt.
-- **Always end `send` input with `\r`**, not `\n`. A PTY wants `\r`; with `\n` the
-  command may still run, but `waitSettled` then returns before the reply arrives and
-  the model gets an empty result for that step.
+- **Submit a `send` with `enter: true`**: the plugin appends the `\r` on the host
+  side. The earlier advice — "always end `send` input with `\r`" — was not
+  executable from a tool call: a trailing control character does not survive the
+  route to the argument (a real session logged `{"input":"echo X"}` for text that
+  carried `\r`), so the line was typed and never submitted. A caller that still
+  ends its own input on `\r` keeps working and does not get a second CR. `\n` is
+  not a substitute: a PTY wants `\r`, and with `\n` `waitSettled` may return
+  before the reply arrives.
 - A brief `send` reply is expected when a command legitimately prints nothing (or is
   still thinking): the answer is `read` again, and `waiting: true` says so.
 
@@ -235,3 +240,24 @@ Machine-specific facts that shaped the design:
   `@deepseek-ai` → `%APPDATA%\npm\node_modules\@deepseek-ai\dsh\node_modules\@deepseek-ai`
   and `node-pty` → `<profile>\node_modules\node-pty` (the profile's 1.1.0, not
   the DSH copy — see above).
+
+---
+
+# DSH 0.3.x adaptation (2026-12-19)
+
+Verified against `@deepseek-ai/dsh@0.3.0-rc.4` (Node 24.22.3) on this machine:
+
+- The bundle loads through the 0.3 compatibility gate and registers both the
+  `shell` tool and the `terminal` session tools. The plugin's `ctx.tools`,
+  `ctx.subprocess`, `ctx.jobs`, `ctx.sandbox` and config usage needed no
+  code change: 0.2.3-alpha.2 turned tool executors into root tool registries
+  (`ctx.tools.register` / `ctx.tools.getAll`) and the plugin already used only
+  the registration surface.
+- `peerDependencies` on the `@deepseek-ai/dsh-*` packages widen from
+  `<0.3.0` to `<0.4.0` so DSH 0.3.0-rc.4 and the final 0.3.0 accept the
+  plugin. Previously only prereleases below 0.3.0 passed the range check.
+- Test suite passes on Node 24.22.3: unit, apply/execute mocks, buffer/delivery,
+  real node-pty terminal, settle/SSH helpers, and e2e (WSL + Git Bash heredocs,
+  PowerShell, 80 KB stdin script, workdir handling, wsl diagnostics). The
+  terminal test can be flaky when a WSL prompt answer arrives late; a rerun
+  passed.

@@ -110,6 +110,29 @@ const r3 = await tool.execute({ action: "send", sessionId: opened.sessionId, inp
 assert.ok(r3.output.includes("SESSION-KEEPS-ALIVE"), "echo output visible");
 assert.ok(Number.isInteger(r3.nextOffset) && r3.nextOffset > 0, "the reply reports its absolute stream offset: " + r3.nextOffset);
 
+// Enter is appended on the HOST side. A real tool call carried `echo X` with a
+// trailing \r the model wrote: the argument arrived with the CR gone, the plugin
+// reported success, and the line sat on the shell's input line looking exactly
+// like a command that ran and printed nothing. `enter: true` is the fixed route.
+const typedNotSent = await tool.execute({ action: "send", sessionId: opened.sessionId, input: "echo SUBMIT-TEST-$((6*7))" }, exec);
+assert.strictEqual(typedNotSent.unsubmitted, true, "a send without enter reports the line as not submitted");
+assert.ok(!typedNotSent.output.includes("SUBMIT-TEST-42"), "typed text alone does not run: " + JSON.stringify(typedNotSent.output.slice(-80)));
+
+// A bare Enter: empty input plus enter: true. This is the keystroke a PTY tool
+// has to support (accept a prompt default, answer y/n, step a pager).
+const bareEnter = await tool.execute({ action: "send", sessionId: opened.sessionId, enter: true }, exec);
+assert.strictEqual(bareEnter.unsubmitted, undefined, "enter: true is not reported as unsubmitted");
+assert.ok(bareEnter.output.includes("SUBMIT-TEST-42"), "a bare enter submits the pending line: " + JSON.stringify(bareEnter.output.slice(-120)));
+
+// enter: true together with input submits that input
+const withInput = await tool.execute({ action: "send", sessionId: opened.sessionId, input: "echo WITH-INPUT-$((6*7))", enter: true }, exec);
+assert.ok(withInput.output.includes("WITH-INPUT-42"), "enter: true submits the input it came with: " + JSON.stringify(withInput.output.slice(-120)));
+
+// the flag is validated, not guessed
+await assert.rejects(() => tool.execute({ action: "send", sessionId: opened.sessionId }, exec), /non-empty string for send.*enter: true/);
+await assert.rejects(() => tool.execute({ action: "send", sessionId: opened.sessionId, input: "x", enter: "yes" }, exec), /must be a boolean/);
+await assert.rejects(() => tool.execute({ action: "read", sessionId: opened.sessionId, enter: true }, exec), /only the send action/);
+
 // read without write: an incremental read never repeats what the model has
 await delay(200);
 const r4 = await tool.execute({ action: "read", sessionId: opened.sessionId }, exec);

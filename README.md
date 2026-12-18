@@ -172,7 +172,7 @@ script is written, so a job cannot be left waiting on an open stdin handle.
 |---|---|
 | `open` | Start a local persistent session on the configured backend. |
 | `ssh` | Start a session already logged in to a remote host (`sshHost`: an `~/.ssh/config` alias, `user@host`, or an address). |
-| `send` | Write input and read new output. End command input with `\r` (Enter). |
+| `send` | Write input and read new output. Pass `enter: true` to submit the line: the plugin appends the CR on the host side, because a `\r` or `\n` written inside `input` does not reach the terminal. With `enter: true` and no `input`, it is a bare Enter; `input` that already ends on CR or LF is written unchanged. A CR is not a universal submit — a program reading raw characters may consume input without it. |
 | `read` | Read output produced since this reader's cursor. |
 | `signal` | Send SIGINT (Ctrl+C) and other supported signals to the foreground process. |
 | `close` | Close the session. |
@@ -181,9 +181,9 @@ script is written, so a job cannot be left waiting on an open stdin handle.
 Sessions are real PTYs backed by node-pty and are managed as background jobs, so
 `job_kill` works. Idle sessions close automatically (30 minutes for SSH sessions,
 10 minutes for local ones). Reads are incremental and terminal-rendered: each reply
-carries only new output, with `nextOffset`, `pending`, `more`, `waiting`, and
-`elided` markers, and one reply is capped at 32 KB of UTF-8 bytes and pages the
-rest.
+carries only new output, with `nextOffset`, `pending`, `more`, `waiting`,
+`unsubmitted`, and `elided` markers, and one reply is capped at 32 KB of UTF-8
+bytes and pages the rest.
 
 `ssh` uses the `sshShell` backend (default `wsl`) because that is where SSH
 aliases and keys usually live. A single login is reused for every later `send`, so
